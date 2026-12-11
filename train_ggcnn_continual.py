@@ -21,7 +21,7 @@ from utils.data.jacquard_data import JacquardDataset
 from utils.dataset_processing import evaluation
 
 
-TASK_ORDER = ("food", "kitchen", "tools", "shapes", "tasks")
+TASK_ORDER = ("food", "kitchen", "tools", "tasks")
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def parse_args() -> argparse.Namespace:
 def load_task_sequence(args: argparse.Namespace) -> list[Task]:
     tasks: list[Task] = []
     for name in args.task_order:
-        csv_path = args.splits_dir / f"{name}.csv"
+        csv_path = args.splits_dir / f"{name}_train.csv"
         with csv_path.open(newline="", encoding="utf-8-sig") as stream:
             reader = csv.DictReader(stream)
             required_fields = {"sample_path", "grasp_path", "object_id", "group"}
