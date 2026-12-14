@@ -1,0 +1,28 @@
+{
+  "food": [
+    "ChipsCan", "CoffeeCan", "CrackerBox", "SugarBox", "TomatoSoupCan",
+    "MustardBottle", "TunaFishCan", "PuddingBox", "GelatinBox", "PottedMeatCan",
+    "Lemon", "Apple", "Pear", "Orange", "Banana", "Peach", "Strawberry", "Plum"
+  ],
+  "kitchen": [
+    "Pitcher", "BleachCleanser", "GlassCleaner",
+    "WineGlass", "Bowl", "Mug", "Sponge",
+    "Skillet", "SkilletLid", "Plate", "Knife", "Spoon", "Fork", "Spatula", "TableCloth"
+  ],
+  "tools": [
+    "PowerDrill", "WoodBlock",
+    "Scissors", "Padlock", "Key", "LargeMarker", "SmallMarker", "AdjustableWrench",
+    "PhillipsScrewdriver", "FlatScrewdriver", "WoodScrew", "LargeNail", "SmallNail",
+    "Bolt", "Nut", "Hammer",
+    "SpringClampXS", "SpringClampS", "SpringClampM", "SpringClampL"
+  ],
+  "shapes": [
+    "SoccerBall", "Softball", "Baseball", "TennisBall", "Racquetball", "GolfBall",
+    "Chain", "Washer", "FoamBrick", "Dice", "Marble", "Rope", "StackingBlock", "CreditCard"
+  ],
+  "tasks": [
+    "BoxAndBlocksTest", "NineHolePegTest", "Timer",
+    "LegoDuplo", "Magazine",
+    "RubiksCube", "TShirt", "ToyAirplane"
+  ]
+}
