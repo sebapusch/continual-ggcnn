@@ -4,4 +4,10 @@ version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "imagecodecs>=2025.3.30",
+    "matplotlib>=3.10.9",
+    "opencv-python>=5.1.0.95",
+    "scikit-image>=0.25.2",
+    "tensorboardx>=2.6.5",
+]

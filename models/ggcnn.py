@@ -68,3 +68,4 @@ class GGCNN(nn.Module):
                 'width': width_pred
             }
         }
+

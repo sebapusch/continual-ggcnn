@@ -7,12 +7,13 @@ import logging
 import random
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 import torch
 from tensorboardX import SummaryWriter
 from torch import Tensor, nn
 from torch.optim import Adam, Optimizer
-from torch.utils.data import DataLoader
+from torch.utils.data import ConcatDataset, DataLoader, WeightedRandomSampler
 
 from models import get_network
 from models.common import post_process_output
@@ -36,6 +37,15 @@ class Task:
     name: str
     train_samples: list[Sample]
     val_samples: list[Sample]
+    holdout_samples: list[Sample]
+
+
+@dataclass(frozen=True)
+class TaskSource:
+    name: str
+    csv_path: Path
+    holdout_csv_path: Path
+    dataset_root: Path
 
 
 @dataclass
@@ -72,23 +82,27 @@ def parse_args() -> argparse.Namespace:
         "--task-order", nargs="+", default=list(TASK_ORDER), help="CSV stems in training order"
     )
     parser.add_argument("--network", default="ggcnn", help="Network name in models")
+    parser.add_argument(
+        "--mode", choices=("fine_tune", "continual", "multitask"), default="fine_tune",
+        help="Training method (continual is an alias for fine_tune)",
+    )
     parser.add_argument("--use-depth", type=int, choices=(0, 1), default=1)
     parser.add_argument("--use-rgb", type=int, choices=(0, 1), default=0)
     parser.add_argument("--split", type=float, default=0.9, help="Fraction of objects used for training")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--epochs", type=int, default=50, help="Epochs per task")
+    parser.add_argument(
+        "--epochs", type=int, default=50,
+        help="Epochs per task in fine_tune mode; total epochs in multitask mode",
+    )
     parser.add_argument("--batches-per-epoch", type=int, default=1000)
     parser.add_argument("--val-batches", type=int, default=250)
-    parser.add_argument(
-        "--validate-all-seen", action="store_true",
-        help="Validate the current task and every earlier task after each epoch",
-    )
-    parser.add_argument("--description", default="")
     parser.add_argument("--outdir", type=Path, default=Path("output/models"))
     parser.add_argument("--logdir", type=Path, default=Path("tensorboard"))
+    parser.add_argument("--lr", type=float, default=1e-3)
     args = parser.parse_args()
+
     if not 0 < args.split < 1:
         parser.error("--split must be between 0 and 1")
     if not args.use_depth and not args.use_rgb:
@@ -102,64 +116,83 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def load_task_sequence(args: argparse.Namespace) -> list[Task]:
+def load_task_sequence(sources: list[TaskSource], split: float, seed: int, use_depth: bool, use_rgb: bool) -> list[Task]:
     tasks: list[Task] = []
-    for name in args.task_order:
-        csv_path = args.splits_dir / f"{name}_train.csv"
-        with csv_path.open(newline="", encoding="utf-8-sig") as stream:
-            reader = csv.DictReader(stream)
-            required_fields = {"sample_path", "grasp_path", "object_id", "group"}
-            if not reader.fieldnames or not required_fields <= set(reader.fieldnames):
-                raise ValueError(f"Missing required columns in {csv_path}")
-            rows = list(reader)
-        if not rows:
-            raise ValueError(f"No samples in {csv_path}")
-        if any(row["group"] != name for row in rows):
-            raise ValueError(f"Group in {csv_path} does not match task name {name}")
+    for source in sources:
+        name = source.name
+        rows = read_task_rows(source.csv_path, name)
+        holdout_rows = read_task_rows(source.holdout_csv_path, name)
 
         object_ids = sorted({row["object_id"] for row in rows})
         if len(object_ids) < 2:
             raise ValueError(f"Task {name} needs at least two objects for a train/validation split")
-        random.Random(args.seed).shuffle(object_ids)
-        train_count = max(1, min(len(object_ids) - 1, int(len(object_ids) * args.split)))
+        if set(object_ids) & {row["object_id"] for row in holdout_rows}:
+            raise ValueError(f"Training and holdout objects overlap for task {name}")
+        random.Random(seed).shuffle(object_ids)
+        train_count = max(1, min(len(object_ids) - 1, int(len(object_ids) * split)))
         train_ids = set(object_ids[:train_count])
-        dataset_root = args.dataset_path / name if (args.dataset_path / name).is_dir() else args.dataset_path
-        samples = [
-            Sample(dataset_root / row["sample_path"],
-                   dataset_root / row["grasp_path"], row["object_id"])
-            for row in rows
-        ]
-        for sample in samples:
+        samples = make_samples(rows, source.dataset_root)
+        holdout_samples = make_samples(holdout_rows, source.dataset_root)
+        for sample in samples + holdout_samples:
             required = [sample.grasp_path]
-            if args.use_rgb:
+            if use_rgb:
                 required.append(sample.rgb_path)
-            if args.use_depth:
+            if use_depth:
                 required.append(Path(str(sample.grasp_path).replace("_grasps.txt", "_perfect_depth.tiff")))
             missing = next((path for path in required if not path.is_file()), None)
             if missing is not None:
                 raise FileNotFoundError(f"Missing Jacquard file for task {name}: {missing}")
         train_samples = [sample for sample in samples if sample.object_id in train_ids]
         val_samples = [sample for sample in samples if sample.object_id not in train_ids]
-        tasks.append(Task(name, train_samples, val_samples))
+        tasks.append(Task(name, train_samples, val_samples, holdout_samples))
     return tasks
 
 
-def make_loaders(task: Task, args: argparse.Namespace) -> tuple[DataLoader, DataLoader]:
+def read_task_rows(csv_path: Path, name: str) -> list[dict[str, str]]:
+    with csv_path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        required_fields = {"sample_path", "grasp_path", "object_id", "group"}
+        if not reader.fieldnames or not required_fields <= set(reader.fieldnames):
+            raise ValueError(f"Missing required columns in {csv_path}")
+        rows = list(reader)
+    if not rows:
+        raise ValueError(f"No samples in {csv_path}")
+    if any(row["group"] != name for row in rows):
+        raise ValueError(f"Group in {csv_path} does not match task name {name}")
+    return rows
+
+
+def make_samples(rows: list[dict[str, str]], dataset_root: Path) -> list[Sample]:
+    return [
+        Sample(dataset_root / row["sample_path"], dataset_root / row["grasp_path"], row["object_id"])
+        for row in rows
+    ]
+
+
+def make_loaders(task: Task, use_depth: bool, use_rgb: bool, batch_size: int, num_workers: int) -> tuple[DataLoader, DataLoader, DataLoader]:
     train_dataset = CsvJacquardDataset(
-        task.train_samples, bool(args.use_depth), bool(args.use_rgb), augment=True
+        task.train_samples, use_depth, use_rgb, augment=True
     )
     val_dataset = CsvJacquardDataset(
-        task.val_samples, bool(args.use_depth), bool(args.use_rgb), augment=False
+        task.val_samples, use_depth, use_rgb, augment=False
+    )
+    holdout_dataset = CsvJacquardDataset(
+        task.holdout_samples, use_depth, use_rgb, augment=False
     )
     train_loader = DataLoader(
-        train_dataset, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers
+        train_dataset, batch_size=batch_size, shuffle=True, num_workers=num_workers
     )
-    val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, num_workers=args.num_workers)
-    return train_loader, val_loader
+    val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, num_workers=num_workers)
+    holdout_loader = DataLoader(holdout_dataset, batch_size=1, shuffle=False, num_workers=num_workers)
+    return train_loader, val_loader, holdout_loader
 
 
 def train_epoch(
-    net: nn.Module, device: torch.device, loader: DataLoader, optimizer: Optimizer, batches: int
+    net: nn.Module,
+    device: torch.device,
+    loader: DataLoader,
+    optimizer: Optimizer,
+    batches: int,
 ) -> Metrics:
     net.train()
     totals: dict[str, float] = {}
@@ -183,7 +216,7 @@ def train_epoch(
     return Metrics(total_loss / batches, {name: value / batches for name, value in totals.items()})
 
 
-def validate(net: nn.Module, device: torch.device, loader: DataLoader, max_batches: int) -> Metrics:
+def validate(net: nn.Module, device: torch.device, loader: DataLoader, max_batches: int | None) -> Metrics:
     net.eval()
     totals: dict[str, float] = {}
     total_loss = 0.0
@@ -202,7 +235,7 @@ def validate(net: nn.Module, device: torch.device, loader: DataLoader, max_batch
             ground_truth = loader.dataset.get_gtbb(indices.item(), rotations.item(), zooms.item())
             correct += int(evaluation.calculate_iou_match(quality, angle, ground_truth, grasp_width=width))
             count += 1
-            if count >= max_batches:
+            if max_batches is not None and count >= max_batches:
                 break
     average_losses = {name: value / count for name, value in totals.items()}
     return Metrics(total_loss / count, average_losses, correct, count)
@@ -215,7 +248,11 @@ def log_train_metrics(writer: SummaryWriter, task: str, epoch: int, train: Metri
 
 
 def log_validation_metrics(
-    writer: SummaryWriter, training_task: str, evaluated_task: str, epoch: int, val: Metrics
+    writer: SummaryWriter,
+    training_task: str,
+    evaluated_task: str,
+    epoch: int,
+    val: Metrics,
 ) -> None:
     prefix = f"{training_task}/validation/{evaluated_task}"
     writer.add_scalar(f"{prefix}/loss", val.loss, epoch)
@@ -224,55 +261,236 @@ def log_validation_metrics(
         writer.add_scalar(f"{prefix}/{name}", value, epoch)
 
 
+def log_holdout_iou(
+    writer: SummaryWriter,
+    holdout_file: TextIO,
+    training_task: str,
+    evaluated_task: str,
+    epoch: int,
+    metrics: Metrics,
+) -> None:
+    writer.add_scalar(f"{training_task}/holdout/{evaluated_task}/iou", metrics.iou, epoch)
+    csv.writer(holdout_file).writerow(
+        [training_task, epoch + 1, evaluated_task, metrics.correct, metrics.total, metrics.iou]
+    )
+
+
 def run_task(
-    task: Task, task_index: int, task_count: int, net: nn.Module, optimizer: Optimizer,
-    device: torch.device, args: argparse.Namespace, save_dir: Path, writer: SummaryWriter,
-    seen_validation_loaders: dict[str, DataLoader],
+    task: Task,
+    task_index: int,
+    task_count: int,
+    net: nn.Module,
+    optimizer: Optimizer,
+    device: torch.device,
+    train_loader: DataLoader,
+    validation_loaders: dict[str, DataLoader],
+    holdout_loaders: dict[str, DataLoader],
+    epochs: int,
+    batches_per_epoch: int,
+    val_batches: int,
+    best_checkpoint: Path,
+    final_checkpoint: Path,
+    writer: SummaryWriter,
+    holdout_file: TextIO,
 ) -> None:
     logging.info("Task %d/%d: %s (%d train, %d validation samples)",
                  task_index, task_count, task.name, len(task.train_samples), len(task.val_samples))
-    train_loader, val_loader = make_loaders(task, args)
-    seen_validation_loaders[task.name] = val_loader
     best_iou = -1.0
-    for epoch in range(args.epochs):
-        logging.info("Task %s, epoch %d/%d", task.name, epoch + 1, args.epochs)
-        train = train_epoch(net, device, train_loader, optimizer, args.batches_per_epoch)
+    for epoch in range(epochs):
+        logging.info("Task %s, epoch %d/%d", task.name, epoch + 1, epochs)
+        train = train_epoch(net, device, train_loader, optimizer, batches_per_epoch)
         log_train_metrics(writer, task.name, epoch, train)
-        validation_loaders = seen_validation_loaders if args.validate_all_seen else {task.name: val_loader}
+        results: list[Metrics] = []
         for evaluated_task, loader in validation_loaders.items():
-            val = validate(net, device, loader, args.val_batches)
+            val = validate(net, device, loader, val_batches)
+            results.append(val)
             log_validation_metrics(writer, task.name, evaluated_task, epoch, val)
             logging.info(
                 "Validation on %s: %d/%d correct, IoU %.4f, loss %.4f",
                 evaluated_task, val.correct, val.total, val.iou, val.loss,
             )
-            if evaluated_task == task.name and val.iou > best_iou:
-                best_iou = val.iou
-                torch.save(net.state_dict(), save_dir / f"task_{task_index:02d}_{task.name}_best.pt")
-    torch.save(net.state_dict(), save_dir / f"task_{task_index:02d}_{task.name}_final.pt")
+        mean_iou = sum(result.iou for result in results) / len(results)
+        mean_loss = sum(result.loss for result in results) / len(results)
+        writer.add_scalar(f"{task.name}/validation/average/iou", mean_iou, epoch)
+        writer.add_scalar(f"{task.name}/validation/average/loss", mean_loss, epoch)
+        logging.info("Average validation across seen tasks: IoU %.4f, loss %.4f", mean_iou, mean_loss)
+        if mean_iou > best_iou:
+            best_iou = mean_iou
+            torch.save(net.state_dict(), best_checkpoint)
+        for evaluated_task, loader in holdout_loaders.items():
+            holdout = validate(net, device, loader, None)
+            log_holdout_iou(writer, holdout_file, task.name, evaluated_task, epoch, holdout)
+            logging.info("Holdout on %s: %d/%d correct, IoU %.4f",
+                         evaluated_task, holdout.correct, holdout.total, holdout.iou)
+        holdout_file.flush()
+    torch.save(net.state_dict(), final_checkpoint)
+
+
+def train_continual(
+    network: nn.Module,
+    optimizer: Optimizer,
+    sequence: list[Task],
+    writer: SummaryWriter,
+    device: torch.device,
+    use_depth: bool,
+    use_rgb: bool,
+    batch_size: int,
+    num_workers: int,
+    epochs: int,
+    batches_per_epoch: int,
+    val_batches: int,
+    save_dir: Path,
+    holdout_file: TextIO,
+) -> None:
+    seen_validation_loaders: dict[str, DataLoader] = {}
+    seen_holdout_loaders: dict[str, DataLoader] = {}
+    for task_index, task in enumerate(sequence, start=1):
+        train_loader, val_loader, holdout_loader = make_loaders(
+            task, use_depth, use_rgb, batch_size, num_workers
+        )
+        seen_validation_loaders[task.name] = val_loader
+        seen_holdout_loaders[task.name] = holdout_loader
+        run_task(
+            task,
+            task_index,
+            len(sequence),
+            network,
+            optimizer,
+            device,
+            train_loader,
+            dict(seen_validation_loaders),
+            dict(seen_holdout_loaders),
+            epochs,
+            batches_per_epoch,
+            val_batches,
+            save_dir / f"{task_index}_best.pt",
+            save_dir / f"{task_index}_final.pt",
+            writer,
+            holdout_file,
+        )
+
+
+def train_multitask(
+    network: nn.Module,
+    optimizer: Optimizer,
+    sequence: list[Task],
+    writer: SummaryWriter,
+    device: torch.device,
+    use_depth: bool,
+    use_rgb: bool,
+    batch_size: int,
+    num_workers: int,
+    epochs: int,
+    batches_per_epoch: int,
+    val_batches: int,
+    seed: int,
+    best_checkpoint: Path,
+    final_checkpoint: Path,
+    holdout_file: TextIO,
+) -> None:
+    train_datasets: list[CsvJacquardDataset] = []
+    validation_loaders: dict[str, DataLoader] = {}
+    holdout_loaders: dict[str, DataLoader] = {}
+    for task in sequence:
+        train_loader, val_loader, holdout_loader = make_loaders(
+            task, use_depth, use_rgb, batch_size, num_workers
+        )
+        train_datasets.append(train_loader.dataset)
+        validation_loaders[task.name] = val_loader
+        holdout_loaders[task.name] = holdout_loader
+
+    # Sample a task uniformly, then a sample uniformly within that task.
+    weights = torch.cat([
+        torch.full((len(dataset),), 1.0 / len(dataset), dtype=torch.double)
+        for dataset in train_datasets
+    ])
+    sampler = WeightedRandomSampler(
+        weights,
+        num_samples=batch_size * batches_per_epoch,
+        replacement=True,
+        generator=torch.Generator().manual_seed(seed),
+    )
+    train_loader = DataLoader(
+        ConcatDataset(train_datasets), batch_size=batch_size, sampler=sampler,
+        num_workers=num_workers,
+    )
+
+    best_iou = -1.0
+    for epoch in range(epochs):
+        logging.info("Multitask epoch %d/%d", epoch + 1, epochs)
+        train = train_epoch(network, device, train_loader, optimizer, batches_per_epoch)
+        log_train_metrics(writer, "multitask", epoch, train)
+        results: list[Metrics] = []
+        for task_name, val_loader in validation_loaders.items():
+            val = validate(network, device, val_loader, val_batches)
+            results.append(val)
+            log_validation_metrics(writer, "multitask", task_name, epoch, val)
+            logging.info(
+                "Validation on %s: %d/%d correct, IoU %.4f, loss %.4f",
+                task_name, val.correct, val.total, val.iou, val.loss,
+            )
+        mean_iou = sum(result.iou for result in results) / len(results)
+        mean_loss = sum(result.loss for result in results) / len(results)
+        writer.add_scalar("multitask/validation/average/iou", mean_iou, epoch)
+        writer.add_scalar("multitask/validation/average/loss", mean_loss, epoch)
+        logging.info("Average validation: IoU %.4f, loss %.4f", mean_iou, mean_loss)
+        if mean_iou > best_iou:
+            best_iou = mean_iou
+            torch.save(network.state_dict(), best_checkpoint)
+        for task_name, holdout_loader in holdout_loaders.items():
+            holdout = validate(network, device, holdout_loader, None)
+            log_holdout_iou(writer, holdout_file, "multitask", task_name, epoch, holdout)
+            logging.info("Holdout on %s: %d/%d correct, IoU %.4f",
+                         task_name, holdout.correct, holdout.total, holdout.iou)
+        holdout_file.flush()
+    torch.save(network.state_dict(), final_checkpoint)
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
-    tasks = load_task_sequence(args)
-    run_name = datetime.datetime.now().strftime("%y%m%d_%H%M%S")
-    if args.description.strip():
-        run_name += "_" + "_".join(args.description.split())
+    sources = [
+        TaskSource(
+            name,
+            args.splits_dir / f"{name}_train.csv",
+            args.splits_dir / f"{name}_test.csv",
+            args.dataset_path / name if (args.dataset_path / name).is_dir() else args.dataset_path,
+        )
+        for name in args.task_order
+    ]
+    tasks = load_task_sequence(
+        sources, args.split, args.seed, bool(args.use_depth), bool(args.use_rgb)
+    )
+    method = "fine_tune" if args.mode == "continual" else args.mode
+    run_name = f"{method}_{args.seed}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
     save_dir = args.outdir / run_name
     save_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     input_channels = args.use_depth + 3 * args.use_rgb
     net = get_network(args.network)(input_channels=input_channels).to(device)
-    optimizer = Adam(net.parameters())
+    optimizer = Adam(net.parameters(), args.lr)
     logging.info("Training on %s; task order: %s", device, ", ".join(task.name for task in tasks))
-    with SummaryWriter(str(args.logdir / run_name)) as writer:
-        seen_validation_loaders: dict[str, DataLoader] = {}
-        for task_index, task in enumerate(tasks, start=1):
-            run_task(
-                task, task_index, len(tasks), net, optimizer, device, args, save_dir, writer,
-                seen_validation_loaders,
+    with (
+        SummaryWriter(str(args.logdir / run_name)) as writer,
+        (save_dir / "holdout_iou.csv").open("w", newline="", encoding="utf-8") as holdout_file,
+    ):
+        csv.writer(holdout_file).writerow(
+            ["training_task", "epoch", "holdout_task", "correct", "total", "iou"]
+        )
+        if method == "fine_tune":
+            train_continual(
+                net, optimizer, tasks, writer, device,
+                bool(args.use_depth), bool(args.use_rgb), args.batch_size, args.num_workers,
+                args.epochs, args.batches_per_epoch, args.val_batches, save_dir, holdout_file,
+            )
+        else:
+            train_multitask(
+                net, optimizer, tasks, writer, device,
+                bool(args.use_depth), bool(args.use_rgb), args.batch_size, args.num_workers,
+                args.epochs, args.batches_per_epoch, args.val_batches, args.seed,
+                save_dir / "best.pt", save_dir / "final.pt", holdout_file,
             )
 
 
