@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create balanced Jacquard V2 sample lists using YCB-style object groups.
+"""Create balanced Jacquard V2 train and fixed hold-out CSVs by object.
 
 Requires the extracted Jacquard V2 dataset and ShapeNetSem v0 metadata.csv.
 No image or annotation files are moved or copied.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import random
 import re
 from collections import Counter, defaultdict
@@ -18,6 +19,8 @@ from pathlib import Path
 
 GROUPS = ("food", "kitchen", "tools", "tasks")
 CSV_FIELDS = ("sample_path", "grasp_path", "object_id", "categories", "group")
+SPLIT_SEED = 2026
+TEST_FRACTION = 0.08
 
 
 def normalize_category(value: str) -> str:
@@ -105,13 +108,26 @@ def write_csv(path: Path, rows: list[dict[str, str]]) -> None:
         writer.writerows(rows)
 
 
+def split_objects(selected: list[str]) -> tuple[set[str], set[str]]:
+    """Assign whole objects to a fixed hold-out, independent of selection seed."""
+    ids = sorted(selected)
+    random.Random(SPLIT_SEED).shuffle(ids)
+    test = set(ids[: math.ceil(TEST_FRACTION * len(ids))])
+    train = set(ids) - test
+    if train & test or train | test != set(selected):
+        raise AssertionError("Train and test object sets must partition selected objects")
+    if len(test) != math.ceil(TEST_FRACTION * len(selected)):
+        raise AssertionError("Incorrect number of hold-out objects")
+    return train, test
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True, help="Extracted Jacquard V2 root")
     parser.add_argument("--metadata", type=Path, required=True, help="ShapeNetSem v0 metadata.csv")
-    parser.add_argument("--output", type=Path, required=True, help="Directory for five CSV files")
+    parser.add_argument("--output", type=Path, required=True, help="Directory for eight train/test CSVs")
     parser.add_argument("--mapping", type=Path, default=Path(__file__).with_name("ycb_category_mapping.json"))
-    parser.add_argument("--seed", type=int, default=0, help="Reproducible object selection")
+    parser.add_argument("--seed", type=int, default=0, help="Reproducible object selection (not the fixed hold-out seed)")
     args = parser.parse_args()
 
     dataset = args.dataset.expanduser().resolve(strict=True)
@@ -144,6 +160,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=True)
     for group in GROUPS:
         selected = balance_objects(grouped[group], target, args.seed)
+        train_objects, test_objects = split_objects(selected)
         rows = [
             {
                 "sample_path": rgb.as_posix(),
@@ -156,9 +173,23 @@ def main() -> None:
             for rgb, grasp in grouped[group][object_id]
         ]
         rows.sort(key=lambda row: row["sample_path"])
-        write_csv(args.output / f"{group}.csv", rows)
-        print(f"{group:8} {len(rows):6} samples  {len(selected):5} objects  ({totals[group]} eligible)")
+        train_rows = [row for row in rows if row["object_id"] in train_objects]
+        test_rows = [row for row in rows if row["object_id"] in test_objects]
+        if (
+            len(train_rows) + len(test_rows) != len(rows)
+            or {row["object_id"] for row in train_rows} != train_objects
+            or {row["object_id"] for row in test_rows} != test_objects
+        ):
+            raise AssertionError(f"Invalid train/test partition for {group}")
+        write_csv(args.output / f"{group}_train.csv", train_rows)
+        write_csv(args.output / f"{group}_test.csv", test_rows)
+        print(
+            f"{group:8} train: {len(train_rows):6} samples, {len(train_objects):5} objects; "
+            f"test: {len(test_rows):6} samples, {len(test_objects):5} objects "
+            f"({totals[group]} eligible samples)"
+        )
     print(f"Excluded samples: {dict(skipped)}")
+    print(f"Fixed object hold-out: ceil({TEST_FRACTION} × N), split seed {SPLIT_SEED}.")
     print("Paths in the CSVs are relative to --dataset.")
 
 
