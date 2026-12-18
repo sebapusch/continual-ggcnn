@@ -16,10 +16,6 @@
     "Bolt", "Nut", "Hammer",
     "SpringClampXS", "SpringClampS", "SpringClampM", "SpringClampL"
   ],
-  "shapes": [
-    "SoccerBall", "Softball", "Baseball", "TennisBall", "Racquetball", "GolfBall",
-    "Chain", "Washer", "FoamBrick", "Dice", "Marble", "Rope", "StackingBlock", "CreditCard"
-  ],
   "tasks": [
     "BoxAndBlocksTest", "NineHolePegTest", "Timer",
     "LegoDuplo", "Magazine",
