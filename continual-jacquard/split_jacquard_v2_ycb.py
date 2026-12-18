@@ -126,7 +126,12 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, required=True, help="Extracted Jacquard V2 root")
     parser.add_argument("--metadata", type=Path, required=True, help="ShapeNetSem v0 metadata.csv")
     parser.add_argument("--output", type=Path, required=True, help="Directory for eight train/test CSVs")
-    parser.add_argument("--mapping", type=Path, default=Path(__file__).with_name("ycb_category_mapping.json"))
+    parser.add_argument(
+        "--mapping",
+        type=Path,
+        default=Path(__file__).with_name("shapenetsem_category_mapping.json"),
+        help="Category mapping JSON (default: %(default)s)",
+    )
     parser.add_argument("--seed", type=int, default=0, help="Reproducible object selection (not the fixed hold-out seed)")
     args = parser.parse_args()
 
