@@ -1,19 +1,28 @@
 {
   "food": [
-    "Bottle", "Can", "SodaCan", "FoodItem", "Pizza", "PaperBox",
-    "Fruit", "Banana", "Apple", "Pear", "Strawberry", "Orange", "Lemon"
+    "ChipsCan", "CoffeeCan", "CrackerBox", "SugarBox", "TomatoSoupCan",
+    "MustardBottle", "TunaFishCan", "PuddingBox", "GelatinBox", "PottedMeatCan",
+    "Lemon", "Apple", "Pear", "Orange", "Banana", "Peach", "Strawberry", "Plum"
   ],
   "kitchen": [
-    "Bowl", "Mug", "Cup", "DrinkingUtensil", "Plate", "Fork", "Spoon",
-    "Knife", "Teapot", "Pitcher", "Pot", "Pan", "Skillet", "Spatula"
+    "Pitcher", "BleachCleanser", "GlassCleaner",
+    "WineGlass", "Bowl", "Mug", "Sponge",
+    "Skillet", "SkilletLid", "Plate", "Knife", "Spoon", "Fork", "Spatula", "TableCloth"
   ],
   "tools": [
-    "Hammer", "Drill", "PowerDrill", "Scissors", "Clamp", "Key",
-    "Stapler", "StaplerWithStaples", "Screwdriver", "Wrench", "Pencil",
-    "Pen", "Marker", "Flashlight"
+    "PowerDrill", "WoodBlock",
+    "Scissors", "Padlock", "Key", "LargeMarker", "SmallMarker", "AdjustableWrench",
+    "PhillipsScrewdriver", "FlatScrewdriver", "WoodScrew", "LargeNail", "SmallNail",
+    "Bolt", "Nut", "Hammer",
+    "SpringClampXS", "SpringClampS", "SpringClampM", "SpringClampL"
+  ],
+  "shapes": [
+    "SoccerBall", "Softball", "Baseball", "TennisBall", "Racquetball", "GolfBall",
+    "Chain", "Washer", "FoamBrick", "Dice", "Marble", "Rope", "StackingBlock", "CreditCard"
   ],
   "tasks": [
-    "Toy", "ToyFigure", "Airplane", "ChessBoard", "VideoGameConsole",
-    "VideoGameController", "TableClock", "Clock", "Shirt", "Book"
+    "BoxAndBlocksTest", "NineHolePegTest", "Timer",
+    "LegoDuplo", "Magazine",
+    "RubiksCube", "TShirt", "ToyAirplane"
   ]
 }
