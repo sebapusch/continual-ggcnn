@@ -111,7 +111,8 @@ order=(slabs rods round_bodies open_rims)
 
 mkdir -p "$PWD/output/shapes"
 run_root=$(mktemp -d "$PWD/output/shapes/run.XXXXXXXX")
-common=(--task-order "${order[@]}" --seed 0 --batch-size 8 --batches-per-epoch 250)
+common=(--dataset-path "$DATASET_PATH" --splits-dir "$SPLITS_DIR"
+  --task-order "${order[@]}" --seed 0 --batch-size 8 --batches-per-epoch 250)
 fine_tune_job=$(sbatch --parsable --partition=gpumedium --time=1-00:00:00 \
   --output="$run_root/fine_tune-%j.out" dispatch/train_ggcnn_continual.sbatch fine_tune \
   "${common[@]}" --epochs 20 --outdir "$run_root/fine_tune/models" --logdir "$run_root/fine_tune/logs")
