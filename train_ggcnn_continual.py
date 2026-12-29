@@ -24,7 +24,7 @@ from utils.data.jacquard_data import JacquardDataset
 from utils.dataset_processing import evaluation
 
 
-TASK_ORDER = ("food", "kitchen", "tools", "tasks")
+TASK_ORDER = ("broad_bodies", "rims", "handles", "thin_protrusions")
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ class CsvJacquardDataset(JacquardDataset):
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train GG-CNN on a sequence of Jacquard tasks")
     parser.add_argument("--dataset-path", type=Path, required=True, help="Extracted Jacquard V2 root")
-    parser.add_argument("--splits-dir", type=Path, default=Path(__file__).with_name("splits"))
+    parser.add_argument("--splits-dir", type=Path, default=Path(__file__).with_name("splits") / "affordance")
     parser.add_argument(
         "--validate-splits", action="store_true", help="Check all requested CSVs and dataset paths, then exit"
     )

@@ -1,0 +1,41 @@
+{
+  "task_order": [
+    "broad_bodies",
+    "rims",
+    "handles",
+    "thin_protrusions"
+  ],
+  "categories": {
+    "broad_bodies": [
+      "Book",
+      "Calculator",
+      "CellPhone",
+      "CerealBox",
+      "MilkCarton",
+      "PaperBox",
+      "TissueBox"
+    ],
+    "rims": [
+      "Bowl",
+      "Cup",
+      "FoodPlate"
+    ],
+    "handles": [
+      "Mug",
+      "Pan",
+      "Teapot",
+      "Kettle"
+    ],
+    "thin_protrusions": [
+      "Fork",
+      "Spoon",
+      "Knife",
+      "Toothbrush",
+      "Hammer"
+    ]
+  },
+  "scene_cap": 400,
+  "test_fraction": 0.15,
+  "selection_seed": 0,
+  "holdout_seed": 2026
+}

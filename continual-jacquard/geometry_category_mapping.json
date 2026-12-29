@@ -1,6 +1,0 @@
-{
-  "slabs": ["Book", "Calculator", "CellPhone", "Keyboard"],
-  "rods": ["Knife", "Pen", "Pencil", "Sword", "Toothbrush"],
-  "round_bodies": ["Bottle", "Candle", "PillBottle", "SodaCan", "WineBottle"],
-  "open_rims": ["Bowl", "Cup", "FoodPlate"]
-}
