@@ -139,3 +139,13 @@ python eval_ggcnn.py --network <Path to Trained Network> --dataset jacquard --da
 Our ROS implementation for running the grasping system see [https://github.com/dougsm/mvp_grasp](https://github.com/dougsm/mvp_grasp).
 
 The original implementation for running experiments on a Kinva Mico arm can be found in the repository [https://github.com/dougsm/ggcnn_kinova_grasping](https://github.com/dougsm/ggcnn_kinova_grasping).
+
+
+## Continual Jacquard affordance split
+
+The active continual split is defined in
+[affordance.json](continual-jacquard/split-definitions/affordance.json).
+Review the JSON before generating its CSV files. The generator and dataset
+instructions are in [Continual Jacquard V2 splits](continual-jacquard/README.md).
+Generated CSVs belong in `splits/affordance/`; they are intentionally absent
+from this branch until the definition has been reviewed.

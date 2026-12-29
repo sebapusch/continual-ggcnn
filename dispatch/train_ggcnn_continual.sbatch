@@ -25,7 +25,7 @@ shift
 
 repo_dir="${SLURM_SUBMIT_DIR:-$PWD}"
 dataset_path="${DATASET_PATH:-/scratch/${USER}/Jacquard_V2}"
-splits_dir="${SPLITS_DIR:-${repo_dir}/splits}"
+splits_dir="${SPLITS_DIR:-${repo_dir}/splits/affordance}"
 python_bin="${GGCNN_PYTHON:-${repo_dir}/.venv/bin/python}"
 
 [[ -f "${repo_dir}/train_ggcnn_continual.py" ]] || { echo "Missing repository: ${repo_dir}" >&2; exit 1; }

@@ -1,8 +1,0 @@
-{
-  "task_order": ["thin_protrusions", "open_rims", "broad_bodies"],
-  "tasks": {
-    "broad_bodies": {"source": "splits-experiments/affordance", "train_objects": 68, "train_scenes": 300, "test_objects": 13, "test_scenes": 57},
-    "thin_protrusions": {"source": "splits-experiments/affordance", "train_objects": 63, "train_scenes": 296, "test_objects": 12, "test_scenes": 57},
-    "open_rims": {"source": "splits-shapes", "train_objects": 62, "train_scenes": 241, "test_objects": 11, "test_scenes": 42}
-  }
-}
