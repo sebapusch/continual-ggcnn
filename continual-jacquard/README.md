@@ -20,7 +20,7 @@ These category labels are proxies for grasp regions. They do not identify
 where a successful grasp contacts an object. In particular, a tool assigned
 to `thin_protrusions` can also be grasped by its body.
 
-## Generate CSVs after reviewing the JSON
+## Generate CSVs from the JSON
 
 The generator needs the extracted original Jacquard V2 dataset and
 ShapeNetSem v0 `metadata.csv`. The dataset root can contain
@@ -39,8 +39,8 @@ uv run python continual-jacquard/split_jacquard_v2.py \
 
 The JSON filename determines the output directory:
 `affordance.json` writes eight files under `splits/affordance/`, one train and
-one fixed holdout CSV for each task. The current repository intentionally
-contains no generated split CSVs. The generator does not write a summary JSON.
+one fixed holdout CSV for each task. These CSVs are committed in the
+repository. The generator does not write a summary JSON.
 
 The smallest eligible task or the JSON `scene_cap`, whichever is lower,
 limits scenes in each task. Whole objects are shuffled with `selection_seed`
@@ -52,7 +52,7 @@ divides training CSV objects into train and validation subsets using
 
 ## Validate and train
 
-After generating CSVs, validate them against the dataset before training:
+Validate the CSVs against the dataset before training:
 
 ```bash
 uv run python train_ggcnn_continual.py \

@@ -161,7 +161,6 @@ The original implementation for running experiments on a Kinva Mico arm can be f
 
 The active continual split is defined in
 [affordance.json](continual-jacquard/split-definitions/affordance.json).
-Review the JSON before generating its CSV files. The generator and dataset
-instructions are in [Continual Jacquard V2 splits](continual-jacquard/README.md).
-Generated CSVs belong in `splits/affordance/`; they are intentionally absent
-from this branch until the definition has been reviewed.
+The generated CSVs are in [splits/affordance](splits/affordance).
+To regenerate them or validate dataset paths, follow
+[Continual Jacquard V2 splits](continual-jacquard/README.md).
