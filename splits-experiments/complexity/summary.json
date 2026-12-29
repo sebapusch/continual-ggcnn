@@ -1,0 +1,104 @@
+{
+  "task_order": [
+    "compact_convex",
+    "concave_branched",
+    "thin_elongated"
+  ],
+  "scene_cap": 400,
+  "exclusions": {
+    "outside_feature_sample": 9645,
+    "no_valid_scene_score": 0
+  },
+  "tasks": {
+    "compact_convex": {
+      "eligible_objects": 600,
+      "eligible_scenes": 2616,
+      "train_objects": 78,
+      "train_scenes": 337,
+      "test_objects": 14,
+      "test_scenes": 63,
+      "score_min_median_max": {
+        "grasp_width_px": [
+          18.0,
+          144.0,
+          190.5
+        ],
+        "silhouette_solidity": [
+          0.888888889,
+          0.948347754,
+          0.9893835
+        ],
+        "silhouette_elongation": [
+          1.003966031,
+          1.294785654,
+          2.054276882
+        ],
+        "surface_tilt_score": [
+          0.000179647,
+          0.000604426,
+          0.010350228
+        ]
+      }
+    },
+    "concave_branched": {
+      "eligible_objects": 600,
+      "eligible_scenes": 2748,
+      "train_objects": 74,
+      "train_scenes": 338,
+      "test_objects": 14,
+      "test_scenes": 62,
+      "score_min_median_max": {
+        "grasp_width_px": [
+          9.0,
+          72.75,
+          156.0
+        ],
+        "silhouette_solidity": [
+          0.204729219,
+          0.630397839,
+          0.88360154
+        ],
+        "silhouette_elongation": [
+          1.033434165,
+          1.421582276,
+          2.034876079
+        ],
+        "surface_tilt_score": [
+          0.000369537,
+          0.003812106,
+          0.043255955
+        ]
+      }
+    },
+    "thin_elongated": {
+      "eligible_objects": 600,
+      "eligible_scenes": 2760,
+      "train_objects": 72,
+      "train_scenes": 339,
+      "test_objects": 13,
+      "test_scenes": 61,
+      "score_min_median_max": {
+        "grasp_width_px": [
+          10.5,
+          75.0,
+          166.5
+        ],
+        "silhouette_solidity": [
+          0.094386065,
+          0.7769131,
+          0.963476991
+        ],
+        "silhouette_elongation": [
+          2.067764023,
+          3.033026752,
+          27.767130644
+        ],
+        "surface_tilt_score": [
+          0.000336347,
+          0.0018554,
+          0.023851581
+        ]
+      }
+    }
+  }
+}

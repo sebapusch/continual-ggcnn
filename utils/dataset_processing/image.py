@@ -167,7 +167,10 @@ class DepthImage(Image):
 
     @classmethod
     def from_tiff(cls, fname):
-        return cls(imread(fname))
+        depth = cv2.imread(str(fname), cv2.IMREAD_UNCHANGED)
+        if depth is None:
+            raise OSError(f"Could not read depth TIFF: {fname}")
+        return cls(depth)
 
     def inpaint(self, missing_value=0):
         """

@@ -1,0 +1,104 @@
+{
+  "task_order": [
+    "narrow",
+    "medium",
+    "wide"
+  ],
+  "scene_cap": 400,
+  "exclusions": {
+    "outside_feature_sample": 9645,
+    "no_valid_scene_score": 0
+  },
+  "tasks": {
+    "narrow": {
+      "eligible_objects": 600,
+      "eligible_scenes": 2585,
+      "train_objects": 78,
+      "train_scenes": 339,
+      "test_objects": 14,
+      "test_scenes": 61,
+      "score_min_median_max": {
+        "grasp_width_px": [
+          10.5,
+          43.5,
+          73.5
+        ],
+        "silhouette_solidity": [
+          0.119795222,
+          0.574266881,
+          0.98505221
+        ],
+        "silhouette_elongation": [
+          1.00786109,
+          2.067609584,
+          27.340390368
+        ],
+        "surface_tilt_score": [
+          0.00037135,
+          0.003373112,
+          0.020244855
+        ]
+      }
+    },
+    "medium": {
+      "eligible_objects": 600,
+      "eligible_scenes": 2833,
+      "train_objects": 71,
+      "train_scenes": 336,
+      "test_objects": 13,
+      "test_scenes": 64,
+      "score_min_median_max": {
+        "grasp_width_px": [
+          73.5,
+          96.75,
+          123.0
+        ],
+        "silhouette_solidity": [
+          0.262096205,
+          0.818531095,
+          0.973799127
+        ],
+        "silhouette_elongation": [
+          1.008999756,
+          1.818789551,
+          13.990237903
+        ],
+        "surface_tilt_score": [
+          0.000370279,
+          0.002214665,
+          0.012083497
+        ]
+      }
+    },
+    "wide": {
+      "eligible_objects": 600,
+      "eligible_scenes": 2706,
+      "train_objects": 77,
+      "train_scenes": 345,
+      "test_objects": 14,
+      "test_scenes": 55,
+      "score_min_median_max": {
+        "grasp_width_px": [
+          124.5,
+          148.5,
+          205.5
+        ],
+        "silhouette_solidity": [
+          0.403528423,
+          0.937897169,
+          0.985816993
+        ],
+        "silhouette_elongation": [
+          1.006712491,
+          1.326156045,
+          7.524659382
+        ],
+        "surface_tilt_score": [
+          0.000303612,
+          0.00075879,
+          0.010633525
+        ]
+      }
+    }
+  }
+}

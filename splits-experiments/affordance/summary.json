@@ -1,0 +1,46 @@
+{
+  "task_order": [
+    "broad_bodies",
+    "rims",
+    "handles",
+    "thin_protrusions"
+  ],
+  "scene_cap": 357,
+  "exclusions": {
+    "unmapped": 10876
+  },
+  "tasks": {
+    "broad_bodies": {
+      "eligible_objects": 324,
+      "eligible_scenes": 1415,
+      "train_objects": 68,
+      "train_scenes": 300,
+      "test_objects": 13,
+      "test_scenes": 57
+    },
+    "rims": {
+      "eligible_objects": 91,
+      "eligible_scenes": 370,
+      "train_objects": 74,
+      "train_scenes": 296,
+      "test_objects": 14,
+      "test_scenes": 59
+    },
+    "handles": {
+      "eligible_objects": 75,
+      "eligible_scenes": 357,
+      "train_objects": 63,
+      "train_scenes": 302,
+      "test_objects": 12,
+      "test_scenes": 55
+    },
+    "thin_protrusions": {
+      "eligible_objects": 79,
+      "eligible_scenes": 373,
+      "train_objects": 63,
+      "train_scenes": 296,
+      "test_objects": 12,
+      "test_scenes": 57
+    }
+  }
+}

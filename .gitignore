@@ -9,3 +9,7 @@ output
 /.python-version
 /Jacquard_V2
 /Jacquard_V2_continual
+# Project-local runtime files
+/.venv/
+/.cache/
+/.tmp/

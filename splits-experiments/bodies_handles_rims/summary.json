@@ -1,0 +1,8 @@
+{
+  "task_order": ["broad_bodies", "handles", "open_rims"],
+  "tasks": {
+    "broad_bodies": {"source": "splits-experiments/affordance", "train_objects": 68, "train_scenes": 300, "test_objects": 13, "test_scenes": 57},
+    "handles": {"source": "splits-experiments/affordance", "train_objects": 63, "train_scenes": 302, "test_objects": 12, "test_scenes": 55},
+    "open_rims": {"source": "splits-shapes", "train_objects": 62, "train_scenes": 241, "test_objects": 11, "test_scenes": 42}
+  }
+}

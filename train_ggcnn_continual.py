@@ -5,10 +5,12 @@ import csv
 import datetime
 import logging
 import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+import numpy as np
 import torch
 from tensorboardX import SummaryWriter
 from torch import Tensor, nn
@@ -31,6 +33,12 @@ class Sample:
     grasp_path: Path
     object_id: str
 
+    @property
+    def depth_path(self) -> Path:
+        return self.grasp_path.with_name(
+            self.grasp_path.name.removesuffix("_grasps.txt") + "_perfect_depth.tiff"
+        )
+
 
 @dataclass(frozen=True)
 class Task:
@@ -45,7 +53,6 @@ class TaskSource:
     name: str
     csv_path: Path
     holdout_csv_path: Path
-    dataset_root: Path
 
 
 @dataclass
@@ -61,16 +68,18 @@ class Metrics:
 
 
 class CsvJacquardDataset(JacquardDataset):
-    def __init__(self, samples: list[Sample], use_depth: bool, use_rgb: bool, augment: bool) -> None:
+    def __init__(
+        self, samples: list[Sample], use_depth: bool, use_rgb: bool, augment: bool, random_zoom: bool = True
+    ) -> None:
         GraspDatasetBase.__init__(
             self,
             include_depth=use_depth,
             include_rgb=use_rgb,
             random_rotate=augment,
-            random_zoom=augment,
+            random_zoom=augment and random_zoom,
         )
         self.grasp_files = [str(sample.grasp_path) for sample in samples]
-        self.depth_files = [path.replace("_grasps.txt", "_perfect_depth.tiff") for path in self.grasp_files]
+        self.depth_files = [str(sample.depth_path) for sample in samples]
         self.rgb_files = [str(sample.rgb_path) for sample in samples]
 
 
@@ -78,6 +87,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train GG-CNN on a sequence of Jacquard tasks")
     parser.add_argument("--dataset-path", type=Path, required=True, help="Extracted Jacquard V2 root")
     parser.add_argument("--splits-dir", type=Path, default=Path(__file__).with_name("splits"))
+    parser.add_argument(
+        "--validate-splits", action="store_true", help="Check all requested CSVs and dataset paths, then exit"
+    )
     parser.add_argument(
         "--task-order", nargs="+", default=list(TASK_ORDER), help="CSV stems in training order"
     )
@@ -91,6 +103,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--split", type=float, default=0.9, help="Fraction of objects used for training")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
+    parser.add_argument("--no-random-zoom", action="store_true", help="Preserve the training scene's pixel scale")
+    parser.add_argument("--run-label", help="Prefix the run's checkpoint and TensorBoard directory names")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument(
         "--epochs", type=int, default=50,
@@ -113,11 +127,19 @@ def parse_args() -> argparse.Namespace:
         parser.error("--num-workers cannot be negative")
     if len(args.task_order) != len(set(args.task_order)):
         parser.error("--task-order cannot contain duplicate tasks")
+    if args.run_label is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.run_label):
+        parser.error("--run-label must start with an alphanumeric character and contain only letters, digits, _ or -")
     return args
 
 
-def load_task_sequence(sources: list[TaskSource], split: float, seed: int, use_depth: bool, use_rgb: bool) -> list[Task]:
+def load_task_sequence(
+    sources: list[TaskSource], dataset_root: Path, split: float, seed: int, use_depth: bool
+) -> list[Task]:
+    dataset_root = dataset_root.expanduser().resolve()
+    if not dataset_root.is_dir():
+        raise FileNotFoundError(f"Missing original Jacquard V2 root: {dataset_root}")
     tasks: list[Task] = []
+    seen_objects: set[str] = set()
     for source in sources:
         name = source.name
         rows = read_task_rows(source.csv_path, name)
@@ -126,19 +148,22 @@ def load_task_sequence(sources: list[TaskSource], split: float, seed: int, use_d
         object_ids = sorted({row["object_id"] for row in rows})
         if len(object_ids) < 2:
             raise ValueError(f"Task {name} needs at least two objects for a train/validation split")
-        if set(object_ids) & {row["object_id"] for row in holdout_rows}:
+        holdout_ids = {row["object_id"] for row in holdout_rows}
+        if set(object_ids) & holdout_ids:
             raise ValueError(f"Training and holdout objects overlap for task {name}")
+        task_objects = set(object_ids) | holdout_ids
+        if seen_objects & task_objects:
+            raise ValueError(f"Objects in task {name} also occur in an earlier task")
+        seen_objects.update(task_objects)
         random.Random(seed).shuffle(object_ids)
         train_count = max(1, min(len(object_ids) - 1, int(len(object_ids) * split)))
         train_ids = set(object_ids[:train_count])
-        samples = make_samples(rows, source.dataset_root)
-        holdout_samples = make_samples(holdout_rows, source.dataset_root)
+        samples = make_samples(rows, dataset_root)
+        holdout_samples = make_samples(holdout_rows, dataset_root)
         for sample in samples + holdout_samples:
-            required = [sample.grasp_path]
-            if use_rgb:
-                required.append(sample.rgb_path)
+            required = [sample.grasp_path, sample.rgb_path]
             if use_depth:
-                required.append(Path(str(sample.grasp_path).replace("_grasps.txt", "_perfect_depth.tiff")))
+                required.append(sample.depth_path)
             missing = next((path for path in required if not path.is_file()), None)
             if missing is not None:
                 raise FileNotFoundError(f"Missing Jacquard file for task {name}: {missing}")
@@ -159,19 +184,34 @@ def read_task_rows(csv_path: Path, name: str) -> list[dict[str, str]]:
         raise ValueError(f"No samples in {csv_path}")
     if any(row["group"] != name for row in rows):
         raise ValueError(f"Group in {csv_path} does not match task name {name}")
+    if any(not row["object_id"] for row in rows):
+        raise ValueError(f"Missing object ID in {csv_path}")
     return rows
 
 
+def scene_path(dataset_root: Path, value: str, suffix: str) -> Path:
+    path = Path(value or "")
+    if path.is_absolute() or ".." in path.parts or not path.name.endswith(suffix):
+        raise ValueError(f"Expected a relative Jacquard {suffix} path, got {value!r}")
+    return dataset_root / path
+
+
 def make_samples(rows: list[dict[str, str]], dataset_root: Path) -> list[Sample]:
-    return [
-        Sample(dataset_root / row["sample_path"], dataset_root / row["grasp_path"], row["object_id"])
-        for row in rows
-    ]
+    samples: list[Sample] = []
+    for row in rows:
+        rgb = scene_path(dataset_root, row["sample_path"], "_RGB.png")
+        grasp = scene_path(dataset_root, row["grasp_path"], "_grasps.txt")
+        if rgb != grasp.with_name(grasp.name.removesuffix("_grasps.txt") + "_RGB.png"):
+            raise ValueError(f"CSV lists RGB and grasp files from different scenes: {rgb}, {grasp}")
+        samples.append(Sample(rgb, grasp, row["object_id"]))
+    return samples
 
 
-def make_loaders(task: Task, use_depth: bool, use_rgb: bool, batch_size: int, num_workers: int) -> tuple[DataLoader, DataLoader, DataLoader]:
+def make_loaders(
+    task: Task, use_depth: bool, use_rgb: bool, batch_size: int, num_workers: int, random_zoom: bool = True
+) -> tuple[DataLoader, DataLoader, DataLoader]:
     train_dataset = CsvJacquardDataset(
-        task.train_samples, use_depth, use_rgb, augment=True
+        task.train_samples, use_depth, use_rgb, augment=True, random_zoom=random_zoom
     )
     val_dataset = CsvJacquardDataset(
         task.val_samples, use_depth, use_rgb, augment=False
@@ -341,12 +381,13 @@ def train_continual(
     val_batches: int,
     save_dir: Path,
     holdout_file: TextIO,
+    random_zoom: bool = True,
 ) -> None:
     seen_validation_loaders: dict[str, DataLoader] = {}
     seen_holdout_loaders: dict[str, DataLoader] = {}
     for task_index, task in enumerate(sequence, start=1):
         train_loader, val_loader, holdout_loader = make_loaders(
-            task, use_depth, use_rgb, batch_size, num_workers
+            task, use_depth, use_rgb, batch_size, num_workers, random_zoom
         )
         seen_validation_loaders[task.name] = val_loader
         seen_holdout_loaders[task.name] = holdout_loader
@@ -387,13 +428,14 @@ def train_multitask(
     best_checkpoint: Path,
     final_checkpoint: Path,
     holdout_file: TextIO,
+    random_zoom: bool = True,
 ) -> None:
     train_datasets: list[CsvJacquardDataset] = []
     validation_loaders: dict[str, DataLoader] = {}
     holdout_loaders: dict[str, DataLoader] = {}
     for task in sequence:
         train_loader, val_loader, holdout_loader = make_loaders(
-            task, use_depth, use_rgb, batch_size, num_workers
+            task, use_depth, use_rgb, batch_size, num_workers, random_zoom
         )
         train_datasets.append(train_loader.dataset)
         validation_loaders[task.name] = val_loader
@@ -454,19 +496,30 @@ def main() -> None:
             name,
             args.splits_dir / f"{name}_train.csv",
             args.splits_dir / f"{name}_test.csv",
-            args.dataset_path / name if (args.dataset_path / name).is_dir() else args.dataset_path,
         )
         for name in args.task_order
     ]
     tasks = load_task_sequence(
-        sources, args.split, args.seed, bool(args.use_depth), bool(args.use_rgb)
+        sources, args.dataset_path, args.split, args.seed, bool(args.use_depth)
     )
+    if args.validate_splits:
+        for task in tasks:
+            logging.info(
+                "%s: %d train, %d validation, %d holdout samples",
+                task.name, len(task.train_samples), len(task.val_samples), len(task.holdout_samples),
+            )
+        return
     method = "fine_tune" if args.mode == "continual" else args.mode
     run_name = f"{method}_{args.seed}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    if args.run_label:
+        run_name = f"{args.run_label}_{run_name}"
 
     save_dir = args.outdir / run_name
     save_dir.mkdir(parents=True, exist_ok=True)
 
+    random.seed(args.seed)
+    np.random.seed(args.seed % 2**32)
+    torch.manual_seed(args.seed)
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     input_channels = args.use_depth + 3 * args.use_rgb
     net = get_network(args.network)(input_channels=input_channels).to(device)
@@ -484,6 +537,7 @@ def main() -> None:
                 net, optimizer, tasks, writer, device,
                 bool(args.use_depth), bool(args.use_rgb), args.batch_size, args.num_workers,
                 args.epochs, args.batches_per_epoch, args.val_batches, save_dir, holdout_file,
+                random_zoom=not args.no_random_zoom,
             )
         else:
             train_multitask(
@@ -491,6 +545,7 @@ def main() -> None:
                 bool(args.use_depth), bool(args.use_rgb), args.batch_size, args.num_workers,
                 args.epochs, args.batches_per_epoch, args.val_batches, args.seed,
                 save_dir / "best.pt", save_dir / "final.pt", holdout_file,
+                random_zoom=not args.no_random_zoom,
             )
 
 

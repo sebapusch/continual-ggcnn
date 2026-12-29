@@ -17,10 +17,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
-GROUPS = ("food", "kitchen", "tools", "tasks")
+SEMANTIC_GROUPS = ("food", "kitchen", "tools", "tasks")
+GEOMETRY_GROUPS = ("slabs", "rods", "round_bodies", "open_rims")
 CSV_FIELDS = ("sample_path", "grasp_path", "object_id", "categories", "group")
 SPLIT_SEED = 2026
 TEST_FRACTION = 0.08
+GEOMETRY_TEST_FRACTION = 0.15
 
 
 def normalize_category(value: str) -> str:
@@ -35,12 +37,12 @@ def model_id(value: str) -> str:
     return value.casefold()
 
 
-def read_mapping(path: Path) -> dict[str, set[str]]:
+def read_mapping(path: Path, groups: tuple[str, ...]) -> dict[str, set[str]]:
     with path.open(encoding="utf-8") as stream:
         raw = json.load(stream)
-    if set(raw) != set(GROUPS):
-        raise ValueError(f"Mapping must contain exactly these groups: {', '.join(GROUPS)}")
-    mapping = {group: {normalize_category(x) for x in raw[group]} for group in GROUPS}
+    if set(raw) != set(groups):
+        raise ValueError(f"Mapping must contain exactly these groups: {', '.join(groups)}")
+    mapping = {group: {normalize_category(x) for x in raw[group]} for group in groups}
     duplicated = defaultdict(list)
     for group, categories in mapping.items():
         for category in categories:
@@ -51,12 +53,17 @@ def read_mapping(path: Path) -> dict[str, set[str]]:
     return mapping
 
 
-def read_metadata(path: Path) -> dict[str, tuple[str, ...]]:
+def read_metadata(
+    path: Path, geometry: bool
+) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
     objects: dict[str, tuple[str, ...]] = {}
+    dimensions: dict[str, str] = {}
     with path.open(newline="", encoding="utf-8-sig") as stream:
         reader = csv.DictReader(stream)
         if not reader.fieldnames or not {"fullId", "category"} <= set(reader.fieldnames):
             raise ValueError("ShapeNetSem metadata must have fullId and category columns")
+        if geometry and "aligned.dims" not in reader.fieldnames:
+            raise ValueError("Geometry splits require ShapeNetSem metadata with aligned.dims")
         for row in reader:
             object_id = model_id(row["fullId"] or "")
             if not object_id:
@@ -65,7 +72,31 @@ def read_metadata(path: Path) -> dict[str, tuple[str, ...]]:
             if object_id in objects and objects[object_id] != categories:
                 raise ValueError(f"Conflicting category metadata for {object_id}")
             objects[object_id] = categories
-    return objects
+            if geometry:
+                dims = row["aligned.dims"] or ""
+                if object_id in dimensions and dimensions[object_id] != dims:
+                    raise ValueError(f"Conflicting dimension metadata for {object_id}")
+                dimensions[object_id] = dims
+    return objects, dimensions
+
+
+def geometry_exclusion(group: str, categories: set[str], dimensions: str) -> str | None:
+    # These forms can have a second grasp surface or a handle that dominates the grasp.
+    if categories & {"mug", "pan", "teapot"}:
+        return "handled_label"
+    try:
+        short, middle, long = sorted(float(x) for x in dimensions.replace("\\", "").split(","))
+    except ValueError:
+        return "missing_or_invalid_dimensions"
+    if not all(math.isfinite(x) and x > 0 for x in (short, middle, long)):
+        return "missing_or_invalid_dimensions"
+    matches = {
+        "slabs": middle / short >= 2.5 and long / middle <= 3,
+        "rods": long / middle >= 4,
+        "round_bodies": middle / short <= 1.35 and 1.25 <= long / middle <= 5,
+        "open_rims": long / middle <= 1.45,
+    }
+    return None if matches[group] else "outside_geometry_ratios"
 
 
 def discover_samples(dataset: Path) -> dict[str, list[tuple[Path, Path]]]:
@@ -103,20 +134,21 @@ def balance_objects(
 
 def write_csv(path: Path, rows: list[dict[str, str]]) -> None:
     with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
 
-def split_objects(selected: list[str]) -> tuple[set[str], set[str]]:
+def split_objects(selected: list[str], test_fraction: float) -> tuple[set[str], set[str]]:
     """Assign whole objects to a fixed hold-out, independent of selection seed."""
     ids = sorted(selected)
     random.Random(SPLIT_SEED).shuffle(ids)
-    test = set(ids[: math.ceil(TEST_FRACTION * len(ids))])
+    test_count = math.ceil(test_fraction * len(ids))
+    test = set(ids[:test_count])
     train = set(ids) - test
     if train & test or train | test != set(selected):
         raise AssertionError("Train and test object sets must partition selected objects")
-    if len(test) != math.ceil(TEST_FRACTION * len(selected)):
+    if len(test) != test_count:
         raise AssertionError("Incorrect number of hold-out objects")
     return train, test
 
@@ -125,36 +157,46 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True, help="Extracted Jacquard V2 root")
     parser.add_argument("--metadata", type=Path, required=True, help="ShapeNetSem v0 metadata.csv")
-    parser.add_argument("--output", type=Path, required=True, help="Directory for eight train/test CSVs")
+    parser.add_argument("--output", type=Path, required=True, help="Directory for train/test CSVs")
+    parser.add_argument("--geometry", action="store_true", help="Use geometry groups and mesh dimension checks")
     parser.add_argument(
         "--mapping",
         type=Path,
-        default=Path(__file__).with_name("shapenetsem_category_mapping.json"),
-        help="Category mapping JSON (default: %(default)s)",
+        help="Override the category mapping JSON for the chosen sequence",
     )
     parser.add_argument("--seed", type=int, default=0, help="Reproducible object selection (not the fixed hold-out seed)")
     args = parser.parse_args()
 
     dataset = args.dataset.expanduser().resolve(strict=True)
     metadata = args.metadata.expanduser().resolve(strict=True)
-    mapping = read_mapping(args.mapping)
-    categories_by_object = read_metadata(metadata)
+    groups = GEOMETRY_GROUPS if args.geometry else SEMANTIC_GROUPS
+    default_mapping = "geometry_category_mapping.json" if args.geometry else "shapenetsem_category_mapping.json"
+    mapping = read_mapping(args.mapping or Path(__file__).with_name(default_mapping), groups)
+    categories_by_object, dimensions = read_metadata(metadata, args.geometry)
     samples_by_object = discover_samples(dataset)
 
-    grouped: dict[str, dict[str, list[tuple[Path, Path]]]] = {group: {} for group in GROUPS}
-    skipped = Counter()
+    grouped: dict[str, dict[str, list[tuple[Path, Path]]]] = {group: {} for group in groups}
+    skipped_objects = Counter()
+    skipped_samples = Counter()
     for object_id, samples in samples_by_object.items():
         categories = categories_by_object.get(object_id)
         if categories is None:
-            skipped["no_metadata"] += len(samples)
-            continue
-        hits = [group for group in GROUPS if any(normalize_category(c) in mapping[group] for c in categories)]
-        if len(hits) == 1:
-            grouped[hits[0]][object_id] = samples
+            reason = "no_metadata"
         else:
-            skipped["ambiguous" if hits else "unmapped"] += len(samples)
+            labels = {normalize_category(category) for category in categories}
+            hits = [group for group in groups if labels & mapping[group]]
+            if len(hits) != 1:
+                reason = "ambiguous" if hits else "unmapped"
+            else:
+                group = hits[0]
+                reason = geometry_exclusion(group, labels, dimensions[object_id]) if args.geometry else None
+                if reason is None:
+                    grouped[group][object_id] = samples
+                    continue
+        skipped_objects[reason] += 1
+        skipped_samples[reason] += len(samples)
 
-    totals = {group: sum(map(len, grouped[group].values())) for group in GROUPS}
+    totals = {group: sum(map(len, grouped[group].values())) for group in groups}
     empty = [group for group, count in totals.items() if not count]
     if empty:
         raise ValueError(
@@ -162,10 +204,13 @@ def main() -> None:
             "no CSVs were written."
         )
     target = min(totals.values())
+    selections = {group: balance_objects(grouped[group], target, args.seed) for group in groups}
+    if args.geometry and any(len(selected) < 30 for selected in selections.values()):
+        raise ValueError("Geometry splits need at least 30 balanced objects per task; no CSVs were written")
+    test_fraction = GEOMETRY_TEST_FRACTION if args.geometry else TEST_FRACTION
     args.output.mkdir(parents=True, exist_ok=True)
-    for group in GROUPS:
-        selected = balance_objects(grouped[group], target, args.seed)
-        train_objects, test_objects = split_objects(selected)
+    for group, selected in selections.items():
+        train_objects, test_objects = split_objects(selected, test_fraction)
         rows = [
             {
                 "sample_path": rgb.as_posix(),
@@ -191,10 +236,11 @@ def main() -> None:
         print(
             f"{group:8} train: {len(train_rows):6} samples, {len(train_objects):5} objects; "
             f"test: {len(test_rows):6} samples, {len(test_objects):5} objects "
-            f"({totals[group]} eligible samples)"
+            f"({totals[group]} eligible samples, {len(grouped[group])} eligible objects)"
         )
-    print(f"Excluded samples: {dict(skipped)}")
-    print(f"Fixed object hold-out: ceil({TEST_FRACTION} × N), split seed {SPLIT_SEED}.")
+    print(f"Excluded objects: {dict(skipped_objects)}")
+    print(f"Excluded samples: {dict(skipped_samples)}")
+    print(f"Fixed object hold-out: ceil({test_fraction} × N), split seed {SPLIT_SEED}.")
     print("Paths in the CSVs are relative to --dataset.")
 
 
