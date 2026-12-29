@@ -12,7 +12,7 @@ import torch.optim as optim
 
 from torchsummary import summary
 
-import tensorboardX
+import wandb
 
 from utils.visualisation.gridshow import gridshow
 
@@ -47,7 +47,9 @@ def parse_args():
     # Logging etc.
     parser.add_argument('--description', type=str, default='', help='Training description')
     parser.add_argument('--outdir', type=str, default='output/models/', help='Training Output Directory')
-    parser.add_argument('--logdir', type=str, default='tensorboard/', help='Log directory')
+    parser.add_argument('--wandb-dir', type=str, default='wandb', help='Local W&B files')
+    parser.add_argument('--wandb-project', default='continual-ggcnn')
+    parser.add_argument('--wandb-mode', choices=('online', 'offline', 'disabled'), default='online')
     parser.add_argument('--vis', action='store_true', help='Visualise the training process')
 
     args = parser.parse_args()
@@ -193,7 +195,9 @@ def run():
     save_folder = os.path.join(args.outdir, net_desc)
     if not os.path.exists(save_folder):
         os.makedirs(save_folder)
-    tb = tensorboardX.SummaryWriter(os.path.join(args.logdir, net_desc))
+    os.makedirs(args.wandb_dir, exist_ok=True)
+    run = wandb.init(project=args.wandb_project, name=net_desc, dir=args.wandb_dir,
+                     mode=args.wandb_mode, config=vars(args))
 
     # Load Dataset
     logging.info('Loading {} Dataset...'.format(args.dataset.title()))
@@ -243,10 +247,6 @@ def run():
         logging.info('Beginning Epoch {:02d}'.format(epoch))
         train_results = train(epoch, net, device, train_data, optimizer, args.batches_per_epoch, vis=args.vis)
 
-        # Log training losses to tensorboard
-        tb.add_scalar('loss/train_loss', train_results['loss'], epoch)
-        for n, l in train_results['losses'].items():
-            tb.add_scalar('train_loss/' + n, l, epoch)
 
         # Run Validation
         logging.info('Validating...')
@@ -254,11 +254,13 @@ def run():
         logging.info('%d/%d = %f' % (test_results['correct'], test_results['correct'] + test_results['failed'],
                                      test_results['correct']/(test_results['correct']+test_results['failed'])))
 
-        # Log validation results to tensorbaord
-        tb.add_scalar('loss/IOU', test_results['correct'] / (test_results['correct'] + test_results['failed']), epoch)
-        tb.add_scalar('loss/val_loss', test_results['loss'], epoch)
-        for n, l in test_results['losses'].items():
-            tb.add_scalar('val_loss/' + n, l, epoch)
+        run.log({
+            'loss/train_loss': train_results['loss'],
+            **{'train_loss/' + n: l for n, l in train_results['losses'].items()},
+            'loss/IOU': test_results['correct'] / (test_results['correct'] + test_results['failed']),
+            'loss/val_loss': test_results['loss'],
+            **{'val_loss/' + n: l for n, l in test_results['losses'].items()},
+        }, step=epoch)
 
         # Save best performing network
         iou = test_results['correct'] / (test_results['correct'] + test_results['failed'])
@@ -266,6 +268,8 @@ def run():
             torch.save(net, os.path.join(save_folder, 'epoch_%02d_iou_%0.2f' % (epoch, iou)))
             torch.save(net.state_dict(), os.path.join(save_folder, 'epoch_%02d_iou_%0.2f_statedict.pt' % (epoch, iou)))
             best_iou = iou
+
+    run.finish()
 
 
 if __name__ == '__main__':

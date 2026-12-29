@@ -7,4 +7,4 @@ matplotlib==3.11.2
 scikit-image==0.26.0
 imageio==2.39.0
 torchsummary==1.5.1
-tensorboardX==2.6.5
+wandb==0.32.0
