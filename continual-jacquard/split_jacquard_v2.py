@@ -28,17 +28,15 @@ def model_id(value: str) -> str:
 def load_definition(path: Path) -> tuple[list[str], dict[str, set[str]], int, float, int, int]:
     with path.open(encoding="utf-8") as stream:
         raw = json.load(stream)
-    required = {"task_order", "categories", "scene_cap", "test_fraction", "selection_seed", "holdout_seed"}
+    required = {"categories", "scene_cap", "test_fraction", "selection_seed", "holdout_seed"}
     if not isinstance(raw, dict) or set(raw) != required:
         raise ValueError(f"{path}: expected exactly {sorted(required)}")
-    order = raw["task_order"]
-    if not isinstance(order, list) or not order or not all(isinstance(group, str) and group for group in order):
-        raise ValueError(f"{path}: task_order must be a nonempty list of task names")
-    if len(set(order)) != len(order) or not all(re.fullmatch(r"[a-z][a-z0-9_]*", group) for group in order):
-        raise ValueError(f"{path}: task names must be distinct lowercase identifiers")
     labels = raw["categories"]
-    if not isinstance(labels, dict) or set(labels) != set(order):
-        raise ValueError(f"{path}: categories must have exactly the tasks in task_order")
+    if not isinstance(labels, dict) or not labels:
+        raise ValueError(f"{path}: categories must be a nonempty mapping of task names to labels")
+    order = list(labels)
+    if not all(isinstance(group, str) and re.fullmatch(r"[a-z][a-z0-9_]*", group) for group in order):
+        raise ValueError(f"{path}: task names must be lowercase identifiers")
     mapping: dict[str, set[str]] = {}
     seen: set[str] = set()
     for group in order:

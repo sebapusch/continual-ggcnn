@@ -1,10 +1,4 @@
 {
-  "task_order": [
-    "broad_bodies",
-    "rims",
-    "handles",
-    "thin_protrusions"
-  ],
   "categories": {
     "broad_bodies": [
       "Book",

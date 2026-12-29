@@ -2,8 +2,10 @@
 
 The split definitions live in [split-definitions](split-definitions). The only
 active definition is [affordance.json](split-definitions/affordance.json). Review
-that file before generating split CSVs. It specifies the ordered tasks,
+that file before generating split CSVs. It specifies each task's
 ShapeNetSem category labels, scene cap, holdout fraction, and random seeds.
+The generator processes tasks in the order they appear under `categories`;
+training order is set separately by the trainer's defaults or `--task-order`.
 The generator excludes an object if its metadata matches more than one task
 or none. All scenes of a selected object stay in the same CSV partition.
 
