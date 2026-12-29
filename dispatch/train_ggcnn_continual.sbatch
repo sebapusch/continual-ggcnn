@@ -36,7 +36,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
 export SLURM_EXPORT_ENV=ALL
 
-"$python_bin" -c 'import torch, tensorboardX; assert torch.cuda.is_available(), "CUDA is unavailable in this Python environment"; print("GPU:", torch.cuda.get_device_name(0))'
+"$python_bin" -c 'import torch, wandb; assert torch.cuda.is_available(), "CUDA is unavailable in this Python environment"; print("GPU:", torch.cuda.get_device_name(0))'
 printf 'Job %s; Git %s; Python %s\n' "${SLURM_JOB_ID:-unknown}" "$(git rev-parse HEAD)" "$python_bin"
 printf 'Trainer arguments:'
 printf ' %q' --mode "$mode" --dataset-path "$dataset_path" --splits-dir "$splits_dir" "$@"
@@ -48,5 +48,5 @@ srun "$python_bin" -u train_ggcnn_continual.py \
     --splits-dir "$splits_dir" \
     --num-workers 4 \
     --outdir "${repo_dir}/output/models" \
-    --logdir "${repo_dir}/tensorboard" \
+    --wandb-dir "${repo_dir}/wandb" \
     "$@"

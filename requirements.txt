@@ -6,4 +6,4 @@ imageio
 torch
 torchvision
 torchsummary
-tensorboardX
+wandb

@@ -12,7 +12,7 @@ from typing import TextIO
 
 import numpy as np
 import torch
-from tensorboardX import SummaryWriter
+import wandb
 from torch import Tensor, nn
 from torch.optim import Adam, Optimizer
 from torch.utils.data import ConcatDataset, DataLoader, WeightedRandomSampler
@@ -104,7 +104,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--no-random-zoom", action="store_true", help="Preserve the training scene's pixel scale")
-    parser.add_argument("--run-label", help="Prefix the run's checkpoint and TensorBoard directory names")
+    parser.add_argument("--run-label", help="Prefix the run's checkpoint and W&B run names")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument(
         "--epochs", type=int, default=50,
@@ -113,7 +113,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batches-per-epoch", type=int, default=1000)
     parser.add_argument("--val-batches", type=int, default=250)
     parser.add_argument("--outdir", type=Path, default=Path("output/models"))
-    parser.add_argument("--logdir", type=Path, default=Path("tensorboard"))
+    parser.add_argument("--wandb-dir", type=Path, default=Path("wandb"), help="Local W&B files")
+    parser.add_argument("--wandb-project", default="continual-ggcnn")
+    parser.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="online")
     parser.add_argument("--lr", type=float, default=1e-3)
     args = parser.parse_args()
 
@@ -281,38 +283,82 @@ def validate(net: nn.Module, device: torch.device, loader: DataLoader, max_batch
     return Metrics(total_loss / count, average_losses, correct, count)
 
 
-def log_train_metrics(writer: SummaryWriter, task: str, epoch: int, train: Metrics) -> None:
-    writer.add_scalar(f"{task}/loss/train", train.loss, epoch)
-    for name, value in train.losses.items():
-        writer.add_scalar(f"{task}/train/{name}", value, epoch)
+class MetricLogger:
+    """Log task metrics on task updates and holdout IoU on both update axes."""
+
+    def __init__(self, run: wandb.sdk.wandb_run.Run) -> None:
+        self.run = run
+        self.defined: set[str] = set()
+        self.run.define_metric("global_step")
+
+    def log_task(self, task: str, task_step: int, metrics: dict[str, float]) -> None:
+        step_key = f"{task}/step"
+        if step_key not in self.defined:
+            self.run.define_metric(step_key)
+            self.defined.add(step_key)
+        for key in metrics:
+            if key not in self.defined:
+                self.run.define_metric(key, step_metric=step_key)
+                self.defined.add(key)
+        self.run.log({step_key: task_step, **metrics})
+
+    def log_holdout(
+        self, training_task: str, evaluated_task: str, global_step: int, task_step: int, iou: float
+    ) -> None:
+        global_key = f"/holdout/{evaluated_task}"
+        task_key = f"{training_task}/holdout/{evaluated_task}"
+        task_step_key = f"{training_task}/step"
+        if global_key not in self.defined:
+            self.run.define_metric(global_key, step_metric="global_step")
+            self.defined.add(global_key)
+        if task_key not in self.defined:
+            self.run.define_metric(task_key, step_metric=task_step_key)
+            self.defined.add(task_key)
+        self.run.log({
+            "global_step": global_step,
+            task_step_key: task_step,
+            global_key: iou,
+            task_key: iou,
+        })
+
+
+def log_train_metrics(logger: MetricLogger, task: str, task_step: int, train: Metrics) -> None:
+    logger.log_task(task, task_step, {
+        f"{task}/loss/train": train.loss,
+        **{f"{task}/train/{name}": value for name, value in train.losses.items()},
+    })
 
 
 def log_validation_metrics(
-    writer: SummaryWriter,
+    logger: MetricLogger,
     training_task: str,
     evaluated_task: str,
-    epoch: int,
+    task_step: int,
     val: Metrics,
 ) -> None:
     prefix = f"{training_task}/validation/{evaluated_task}"
-    writer.add_scalar(f"{prefix}/loss", val.loss, epoch)
-    writer.add_scalar(f"{prefix}/iou", val.iou, epoch)
-    for name, value in val.losses.items():
-        writer.add_scalar(f"{prefix}/{name}", value, epoch)
+    logger.log_task(training_task, task_step, {
+        f"{prefix}/loss": val.loss,
+        f"{prefix}/iou": val.iou,
+        **{f"{prefix}/{name}": value for name, value in val.losses.items()},
+    })
 
 
 def log_holdout_iou(
-    writer: SummaryWriter,
+    logger: MetricLogger,
     holdout_file: TextIO,
     training_task: str,
     evaluated_task: str,
     epoch: int,
+    global_step: int,
+    task_step: int,
     metrics: Metrics,
 ) -> None:
-    writer.add_scalar(f"{training_task}/holdout/{evaluated_task}/iou", metrics.iou, epoch)
-    csv.writer(holdout_file).writerow(
-        [training_task, epoch + 1, evaluated_task, metrics.correct, metrics.total, metrics.iou]
-    )
+    logger.log_holdout(training_task, evaluated_task, global_step, task_step, metrics.iou)
+    csv.writer(holdout_file).writerow([
+        training_task, epoch + 1, evaluated_task, global_step, task_step,
+        metrics.correct, metrics.total, metrics.iou,
+    ])
 
 
 def run_task(
@@ -330,7 +376,7 @@ def run_task(
     val_batches: int,
     best_checkpoint: Path,
     final_checkpoint: Path,
-    writer: SummaryWriter,
+    logger: MetricLogger,
     holdout_file: TextIO,
 ) -> None:
     logging.info("Task %d/%d: %s (%d train, %d validation samples)",
@@ -339,27 +385,33 @@ def run_task(
     for epoch in range(epochs):
         logging.info("Task %s, epoch %d/%d", task.name, epoch + 1, epochs)
         train = train_epoch(net, device, train_loader, optimizer, batches_per_epoch)
-        log_train_metrics(writer, task.name, epoch, train)
+        task_step = (epoch + 1) * batches_per_epoch
+        global_step = ((task_index - 1) * epochs + epoch + 1) * batches_per_epoch
+        log_train_metrics(logger, task.name, task_step, train)
         results: list[Metrics] = []
         for evaluated_task, loader in validation_loaders.items():
             val = validate(net, device, loader, val_batches)
             results.append(val)
-            log_validation_metrics(writer, task.name, evaluated_task, epoch, val)
+            log_validation_metrics(logger, task.name, evaluated_task, task_step, val)
             logging.info(
                 "Validation on %s: %d/%d correct, IoU %.4f, loss %.4f",
                 evaluated_task, val.correct, val.total, val.iou, val.loss,
             )
         mean_iou = sum(result.iou for result in results) / len(results)
         mean_loss = sum(result.loss for result in results) / len(results)
-        writer.add_scalar(f"{task.name}/validation/average/iou", mean_iou, epoch)
-        writer.add_scalar(f"{task.name}/validation/average/loss", mean_loss, epoch)
+        logger.log_task(task.name, task_step, {
+            f"{task.name}/validation/average/iou": mean_iou,
+            f"{task.name}/validation/average/loss": mean_loss,
+        })
         logging.info("Average validation across seen tasks: IoU %.4f, loss %.4f", mean_iou, mean_loss)
         if mean_iou > best_iou:
             best_iou = mean_iou
             torch.save(net.state_dict(), best_checkpoint)
         for evaluated_task, loader in holdout_loaders.items():
             holdout = validate(net, device, loader, None)
-            log_holdout_iou(writer, holdout_file, task.name, evaluated_task, epoch, holdout)
+            log_holdout_iou(
+                logger, holdout_file, task.name, evaluated_task, epoch, global_step, task_step, holdout
+            )
             logging.info("Holdout on %s: %d/%d correct, IoU %.4f",
                          evaluated_task, holdout.correct, holdout.total, holdout.iou)
         holdout_file.flush()
@@ -370,7 +422,7 @@ def train_continual(
     network: nn.Module,
     optimizer: Optimizer,
     sequence: list[Task],
-    writer: SummaryWriter,
+    logger: MetricLogger,
     device: torch.device,
     use_depth: bool,
     use_rgb: bool,
@@ -406,7 +458,7 @@ def train_continual(
             val_batches,
             save_dir / f"{task_index}_best.pt",
             save_dir / f"{task_index}_final.pt",
-            writer,
+            logger,
             holdout_file,
         )
 
@@ -415,7 +467,7 @@ def train_multitask(
     network: nn.Module,
     optimizer: Optimizer,
     sequence: list[Task],
-    writer: SummaryWriter,
+    logger: MetricLogger,
     device: torch.device,
     use_depth: bool,
     use_rgb: bool,
@@ -461,27 +513,32 @@ def train_multitask(
     for epoch in range(epochs):
         logging.info("Multitask epoch %d/%d", epoch + 1, epochs)
         train = train_epoch(network, device, train_loader, optimizer, batches_per_epoch)
-        log_train_metrics(writer, "multitask", epoch, train)
+        task_step = (epoch + 1) * batches_per_epoch
+        log_train_metrics(logger, "multitask", task_step, train)
         results: list[Metrics] = []
         for task_name, val_loader in validation_loaders.items():
             val = validate(network, device, val_loader, val_batches)
             results.append(val)
-            log_validation_metrics(writer, "multitask", task_name, epoch, val)
+            log_validation_metrics(logger, "multitask", task_name, task_step, val)
             logging.info(
                 "Validation on %s: %d/%d correct, IoU %.4f, loss %.4f",
                 task_name, val.correct, val.total, val.iou, val.loss,
             )
         mean_iou = sum(result.iou for result in results) / len(results)
         mean_loss = sum(result.loss for result in results) / len(results)
-        writer.add_scalar("multitask/validation/average/iou", mean_iou, epoch)
-        writer.add_scalar("multitask/validation/average/loss", mean_loss, epoch)
+        logger.log_task("multitask", task_step, {
+            "multitask/validation/average/iou": mean_iou,
+            "multitask/validation/average/loss": mean_loss,
+        })
         logging.info("Average validation: IoU %.4f, loss %.4f", mean_iou, mean_loss)
         if mean_iou > best_iou:
             best_iou = mean_iou
             torch.save(network.state_dict(), best_checkpoint)
         for task_name, holdout_loader in holdout_loaders.items():
             holdout = validate(network, device, holdout_loader, None)
-            log_holdout_iou(writer, holdout_file, "multitask", task_name, epoch, holdout)
+            log_holdout_iou(
+                logger, holdout_file, "multitask", task_name, epoch, task_step, task_step, holdout
+            )
             logging.info("Holdout on %s: %d/%d correct, IoU %.4f",
                          task_name, holdout.correct, holdout.total, holdout.iou)
         holdout_file.flush()
@@ -525,23 +582,29 @@ def main() -> None:
     net = get_network(args.network)(input_channels=input_channels).to(device)
     optimizer = Adam(net.parameters(), args.lr)
     logging.info("Training on %s; task order: %s", device, ", ".join(task.name for task in tasks))
+    args.wandb_dir.mkdir(parents=True, exist_ok=True)
     with (
-        SummaryWriter(str(args.logdir / run_name)) as writer,
+        wandb.init(
+            project=args.wandb_project, name=run_name, dir=str(args.wandb_dir),
+            mode=args.wandb_mode,
+            config={key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
+        ) as run,
         (save_dir / "holdout_iou.csv").open("w", newline="", encoding="utf-8") as holdout_file,
     ):
+        logger = MetricLogger(run)
         csv.writer(holdout_file).writerow(
-            ["training_task", "epoch", "holdout_task", "correct", "total", "iou"]
+            ["training_task", "epoch", "holdout_task", "global_step", "task_step", "correct", "total", "iou"]
         )
         if method == "fine_tune":
             train_continual(
-                net, optimizer, tasks, writer, device,
+                net, optimizer, tasks, logger, device,
                 bool(args.use_depth), bool(args.use_rgb), args.batch_size, args.num_workers,
                 args.epochs, args.batches_per_epoch, args.val_batches, save_dir, holdout_file,
                 random_zoom=not args.no_random_zoom,
             )
         else:
             train_multitask(
-                net, optimizer, tasks, writer, device,
+                net, optimizer, tasks, logger, device,
                 bool(args.use_depth), bool(args.use_rgb), args.batch_size, args.num_workers,
                 args.epochs, args.batches_per_epoch, args.val_batches, args.seed,
                 save_dir / "best.pt", save_dir / "final.pt", holdout_file,

@@ -118,6 +118,22 @@ python train_ggcnn.py --description training_example2 --network ggcnn2 --dataset
 
 Trained models are saved in `output/models` by default, with the validation score appended.
 
+### Continual Jacquard runs
+
+The `train_ggcnn_continual.py` trainer sends training, validation, and holdout
+metrics to Weights & Biases. Set `--wandb-project` to choose a project and
+`--wandb-mode offline` to record a run without network access. Local W&B
+files go under `--wandb-dir` (default `wandb`).
+
+Holdout IoU for an evaluated task such as `broad` appears at
+`/holdout/broad` using `global_step`, the total optimizer updates across
+all training tasks. The same value appears at
+`thin/holdout/broad` using `thin/step`, the optimizer updates while
+training `thin`. Both values are written to
+`<outdir>/<run-name>/holdout_iou.csv` with the training task, evaluated task,
+epoch, cumulative step, task step, correct count, total count, and IoU.
+
+
 ## Evaluation/Visualisation
 
 Evaluation or visualisation of the trained networks are done using the `eval_ggcnn.py` script.  Run `eval_ggcnn.py --help` for a full set of options.
