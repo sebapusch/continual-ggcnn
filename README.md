@@ -126,12 +126,13 @@ metrics to Weights & Biases. Set `--wandb-project` to choose a project and
 files go under `--wandb-dir` (default `wandb`).
 
 Holdout IoU for an evaluated task such as `broad` appears at
-`/holdout/broad` using `global_step`, the total optimizer updates across
-all training tasks. The same value appears at
-`thin/holdout/broad` using `thin/step`, the optimizer updates while
-training `thin`. Both values are written to
-`<outdir>/<run-name>/holdout_iou.csv` with the training task, evaluated task,
-epoch, cumulative step, task step, correct count, total count, and IoU.
+`/holdout/broad/iou` using `global_epoch`, the cumulative epoch count across
+training tasks. The same value appears at `thin/holdout/broad/iou` using
+`thin/epoch`, the epoch count within the current training task. Training and
+validation metrics also use the task epoch as their x-axis. Both holdout values
+are written to `<outdir>/<run-name>/holdout_iou.csv` with the training task,
+evaluated task, cumulative epoch, task epoch, correct count, total count, and
+IoU.
 
 
 ## Evaluation/Visualisation

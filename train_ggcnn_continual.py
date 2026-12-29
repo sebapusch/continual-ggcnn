@@ -284,46 +284,46 @@ def validate(net: nn.Module, device: torch.device, loader: DataLoader, max_batch
 
 
 class MetricLogger:
-    """Log task metrics on task updates and holdout IoU on both update axes."""
+    """Log task metrics on task epochs and holdout IoU on both epoch axes."""
 
     def __init__(self, run: wandb.sdk.wandb_run.Run) -> None:
         self.run = run
         self.defined: set[str] = set()
-        self.run.define_metric("global_step")
+        self.run.define_metric("global_epoch")
 
-    def log_task(self, task: str, task_step: int, metrics: dict[str, float]) -> None:
-        step_key = f"{task}/step"
-        if step_key not in self.defined:
-            self.run.define_metric(step_key)
-            self.defined.add(step_key)
+    def log_task(self, task: str, task_epoch: int, metrics: dict[str, float]) -> None:
+        epoch_key = f"{task}/epoch"
+        if epoch_key not in self.defined:
+            self.run.define_metric(epoch_key)
+            self.defined.add(epoch_key)
         for key in metrics:
             if key not in self.defined:
-                self.run.define_metric(key, step_metric=step_key)
+                self.run.define_metric(key, step_metric=epoch_key)
                 self.defined.add(key)
-        self.run.log({step_key: task_step, **metrics})
+        self.run.log({epoch_key: task_epoch, **metrics})
 
     def log_holdout(
-        self, training_task: str, evaluated_task: str, global_step: int, task_step: int, iou: float
+        self, training_task: str, evaluated_task: str, global_epoch: int, task_epoch: int, iou: float
     ) -> None:
-        global_key = f"/holdout/{evaluated_task}"
-        task_key = f"{training_task}/holdout/{evaluated_task}"
-        task_step_key = f"{training_task}/step"
+        global_key = f"/holdout/{evaluated_task}/iou"
+        task_key = f"{training_task}/holdout/{evaluated_task}/iou"
+        task_epoch_key = f"{training_task}/epoch"
         if global_key not in self.defined:
-            self.run.define_metric(global_key, step_metric="global_step")
+            self.run.define_metric(global_key, step_metric="global_epoch")
             self.defined.add(global_key)
         if task_key not in self.defined:
-            self.run.define_metric(task_key, step_metric=task_step_key)
+            self.run.define_metric(task_key, step_metric=task_epoch_key)
             self.defined.add(task_key)
         self.run.log({
-            "global_step": global_step,
-            task_step_key: task_step,
+            "global_epoch": global_epoch,
+            task_epoch_key: task_epoch,
             global_key: iou,
             task_key: iou,
         })
 
 
-def log_train_metrics(logger: MetricLogger, task: str, task_step: int, train: Metrics) -> None:
-    logger.log_task(task, task_step, {
+def log_train_metrics(logger: MetricLogger, task: str, task_epoch: int, train: Metrics) -> None:
+    logger.log_task(task, task_epoch, {
         f"{task}/loss/train": train.loss,
         **{f"{task}/train/{name}": value for name, value in train.losses.items()},
     })
@@ -333,11 +333,11 @@ def log_validation_metrics(
     logger: MetricLogger,
     training_task: str,
     evaluated_task: str,
-    task_step: int,
+    task_epoch: int,
     val: Metrics,
 ) -> None:
     prefix = f"{training_task}/validation/{evaluated_task}"
-    logger.log_task(training_task, task_step, {
+    logger.log_task(training_task, task_epoch, {
         f"{prefix}/loss": val.loss,
         f"{prefix}/iou": val.iou,
         **{f"{prefix}/{name}": value for name, value in val.losses.items()},
@@ -349,14 +349,13 @@ def log_holdout_iou(
     holdout_file: TextIO,
     training_task: str,
     evaluated_task: str,
-    epoch: int,
-    global_step: int,
-    task_step: int,
+    global_epoch: int,
+    task_epoch: int,
     metrics: Metrics,
 ) -> None:
-    logger.log_holdout(training_task, evaluated_task, global_step, task_step, metrics.iou)
+    logger.log_holdout(training_task, evaluated_task, global_epoch, task_epoch, metrics.iou)
     csv.writer(holdout_file).writerow([
-        training_task, epoch + 1, evaluated_task, global_step, task_step,
+        training_task, task_epoch, evaluated_task, global_epoch, task_epoch,
         metrics.correct, metrics.total, metrics.iou,
     ])
 
@@ -385,21 +384,21 @@ def run_task(
     for epoch in range(epochs):
         logging.info("Task %s, epoch %d/%d", task.name, epoch + 1, epochs)
         train = train_epoch(net, device, train_loader, optimizer, batches_per_epoch)
-        task_step = (epoch + 1) * batches_per_epoch
-        global_step = ((task_index - 1) * epochs + epoch + 1) * batches_per_epoch
-        log_train_metrics(logger, task.name, task_step, train)
+        task_epoch = epoch + 1
+        global_epoch = (task_index - 1) * epochs + task_epoch
+        log_train_metrics(logger, task.name, task_epoch, train)
         results: list[Metrics] = []
         for evaluated_task, loader in validation_loaders.items():
             val = validate(net, device, loader, val_batches)
             results.append(val)
-            log_validation_metrics(logger, task.name, evaluated_task, task_step, val)
+            log_validation_metrics(logger, task.name, evaluated_task, task_epoch, val)
             logging.info(
                 "Validation on %s: %d/%d correct, IoU %.4f, loss %.4f",
                 evaluated_task, val.correct, val.total, val.iou, val.loss,
             )
         mean_iou = sum(result.iou for result in results) / len(results)
         mean_loss = sum(result.loss for result in results) / len(results)
-        logger.log_task(task.name, task_step, {
+        logger.log_task(task.name, task_epoch, {
             f"{task.name}/validation/average/iou": mean_iou,
             f"{task.name}/validation/average/loss": mean_loss,
         })
@@ -410,7 +409,7 @@ def run_task(
         for evaluated_task, loader in holdout_loaders.items():
             holdout = validate(net, device, loader, None)
             log_holdout_iou(
-                logger, holdout_file, task.name, evaluated_task, epoch, global_step, task_step, holdout
+                logger, holdout_file, task.name, evaluated_task, global_epoch, task_epoch, holdout
             )
             logging.info("Holdout on %s: %d/%d correct, IoU %.4f",
                          evaluated_task, holdout.correct, holdout.total, holdout.iou)
@@ -513,20 +512,20 @@ def train_multitask(
     for epoch in range(epochs):
         logging.info("Multitask epoch %d/%d", epoch + 1, epochs)
         train = train_epoch(network, device, train_loader, optimizer, batches_per_epoch)
-        task_step = (epoch + 1) * batches_per_epoch
-        log_train_metrics(logger, "multitask", task_step, train)
+        task_epoch = epoch + 1
+        log_train_metrics(logger, "multitask", task_epoch, train)
         results: list[Metrics] = []
         for task_name, val_loader in validation_loaders.items():
             val = validate(network, device, val_loader, val_batches)
             results.append(val)
-            log_validation_metrics(logger, "multitask", task_name, task_step, val)
+            log_validation_metrics(logger, "multitask", task_name, task_epoch, val)
             logging.info(
                 "Validation on %s: %d/%d correct, IoU %.4f, loss %.4f",
                 task_name, val.correct, val.total, val.iou, val.loss,
             )
         mean_iou = sum(result.iou for result in results) / len(results)
         mean_loss = sum(result.loss for result in results) / len(results)
-        logger.log_task("multitask", task_step, {
+        logger.log_task("multitask", task_epoch, {
             "multitask/validation/average/iou": mean_iou,
             "multitask/validation/average/loss": mean_loss,
         })
@@ -537,7 +536,7 @@ def train_multitask(
         for task_name, holdout_loader in holdout_loaders.items():
             holdout = validate(network, device, holdout_loader, None)
             log_holdout_iou(
-                logger, holdout_file, "multitask", task_name, epoch, task_step, task_step, holdout
+                logger, holdout_file, "multitask", task_name, task_epoch, task_epoch, holdout
             )
             logging.info("Holdout on %s: %d/%d correct, IoU %.4f",
                          task_name, holdout.correct, holdout.total, holdout.iou)
@@ -593,7 +592,7 @@ def main() -> None:
     ):
         logger = MetricLogger(run)
         csv.writer(holdout_file).writerow(
-            ["training_task", "epoch", "holdout_task", "global_step", "task_step", "correct", "total", "iou"]
+            ["training_task", "epoch", "holdout_task", "global_epoch", "task_epoch", "correct", "total", "iou"]
         )
         if method == "fine_tune":
             train_continual(
