@@ -47,8 +47,8 @@ with torch.inference_mode():
 
 For simulation use linear depth in meters, with invalid pixels handled before normalization. Subtract the crop mean, clip to [−1, 1] and resize to 300 × 300, following [Jacquard preprocessing](../../utils/data/jacquard_data.py). Pass one float32 depth frame on the model device. The [postprocessor](../../models/common.py) decodes the double angle and scales the predicted opening to pixels. Convert pixels back through the crop and camera geometry before commanding the robot.
 
-## Evaluation scope
+## Training data
 
-The [proposed mapping](ycb_pilot_objects.csv) lists 26 simulator assets for this three-domain pilot. Resolve the URDF paths relative to the parent of the local ycb_assets directory. Assets are separate. Check the simulator's scale handling before evaluation. The original URDFs specify a 10× mesh scale. Packaged goods are matched by packaging type. There is no exact YCB Pencil in this set.
+The [Jacquard task definition](../../continual-jacquard/split-definitions/kitchen_tools_goods.json) lists the training labels in sequence order. For the checkpoint partitions, use the [frozen seed 4 CSVs](../../splits/kitchen_tools_goods_seed4/). Each training CSV includes validation rows. Filter by the explicit `partition` column to recover the 128 training scenes per task. The local pilot wrapper respected that column. The base trainer would split the objects again.
 
-Use identical isolated objects, poses, physics seeds, camera settings, attempt limits and success criteria across checkpoints. Log placement and physics separately from visual randomization. The within-task weights give the ten cups a combined one-third share of Kitchenware. This mapping is provisional and does not replace the four-category metadata deliverable. These checkpoints have not been evaluated in PyBullet.
+These checkpoints have not been evaluated in PyBullet.

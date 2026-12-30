@@ -1,0 +1,31 @@
+{
+  "categories": {
+    "kitchenware": [
+      "Mug",
+      "Bowl",
+      "Cup",
+      "Teapot"
+    ],
+    "tools_utensils": [
+      "Scissors",
+      "Hammer",
+      "Fork",
+      "Knife",
+      "Pencil",
+      "Pen",
+      "Spoon",
+      "Marker"
+    ],
+    "packaged_goods": [
+      "PaperBox",
+      "CerealBox",
+      "SodaCan",
+      "MilkCarton",
+      "DonutBox"
+    ]
+  },
+  "scene_cap": 200,
+  "test_fraction": 0.3,
+  "selection_seed": 4,
+  "holdout_seed": 4
+}

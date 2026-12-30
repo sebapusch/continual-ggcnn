@@ -1,9 +1,21 @@
 # Continual Jacquard V2 splits
 
-The split definitions live in [split-definitions](split-definitions). The only
-active definition is [affordance.json](split-definitions/affordance.json). Review
-that file before generating split CSVs. It specifies each task's
-ShapeNetSem category labels, scene cap, holdout fraction, and random seeds.
+The default definition is [affordance.json](split-definitions/affordance.json).
+The [three-domain definition](split-definitions/kitchen_tools_goods.json) defines
+`kitchenware`, `tools_utensils` and `packaged_goods` in training order.
+
+For the [seed 4 checkpoints](../checkpoints/ktg-seed4/), use the
+[frozen pilot CSVs](../splits/kitchen_tools_goods_seed4/). The pilot
+balanced individual scenes across labels and reserved 12 test objects and
+3 validation objects per domain. The `partition` column distinguishes the
+128 training scenes from validation scenes in each train CSV. The stock
+trainer re-splits the train CSV, so use the explicit partitions for replication.
+
+The three-domain JSON uses the same labels with a 200-scene cap, a 30%
+object holdout and seed 4 for **new whole-object splits**. The stock
+generator writes these separately under `splits/kitchen_tools_goods/`.
+These settings approximate the pilot size and cannot reproduce its scene selection.
+
 The generator processes tasks in the order they appear under `categories`;
 training order is set separately by the trainer's defaults or `--task-order`.
 The generator excludes an object if its metadata matches more than one task
